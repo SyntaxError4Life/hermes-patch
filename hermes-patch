@@ -4,7 +4,7 @@
 #        hermes-patch --revert  restore the original code via git and the config
 #        hermes-patch --verify  verify the current state
 #        hermes-patch --update [args hermes update...]  update via hermes then re-apply
-#        hermes-patch --update-patch  pull the patch repo, reinstall the script, revert then re-apply
+#        hermes-patch --update-patch  pull the patch repo, revert, reinstall the script, then run the new script
 #        hermes-patch --uninstall  remove the installed hermes-patch command
 #        hermes-patch --help  show the help
 # Patch repo: /home/logikisto/Documents/Applications/hermes-patch
@@ -16,6 +16,7 @@ CONFIG_FILE="/home/logikisto/.hermes/config.yaml"
 HERMES_BIN="/home/logikisto/.local/bin/hermes"
 STATE_DIR="/home/logikisto/.hermes/hermes-patch"
 MANIFEST="$STATE_DIR/manifest.tsv"
+APPLIED_TARGETS="$STATE_DIR/applied-targets.txt"
 REPO_DIR="/home/logikisto/Documents/Applications/hermes-patch"
 GIT_DIR="$REPO_DIR/.git"
 INSTALLED_BIN="/usr/local/bin/hermes-patch"
@@ -36,11 +37,22 @@ TARGETS=(
   agent/thinking_timeout_guidance.py
   agent/plan_prompt.py
   agent/context_compressor.py
+  session_rules/turns.py
+  hermes_constants.py
+  approval/detection/self_repo_guard.py
+  hermes_cli/config_backend.py
 )
+
+# Files modified by the previous patch version, used only when reverting it.
+PREVIOUS_TARGETS=(
+  agent/system_prompt.py
+)
+
 KEYS=(
   agent.task_completion_guidance
   agent.parallel_tool_call_guidance
   agent.tool_use_enforcement
+  agent.execution_guidance
   agent.intent_ack_continuation
   agent.stall_guards
   agent.coding_context
@@ -61,7 +73,7 @@ EDITS = [('agent/prompt_builder.py',
     '            "You have persistent memory, carried across sessions and loaded "\n'
     '            "into each new session\'s context; the memory tool\'s schema defines what belongs there. "\n'
     '        )',
-    '        # HERMES-SOUL-PATCH v1\n'
+    '        # \n'
     '        frame = (\n'
     '            "You have persistent memory, loaded into every new session\'s context regardless of task. "\n'
     '            "It is a GLOBAL INDEX, not a session log and not a project archive: detailed progress, "\n'
@@ -116,51 +128,51 @@ EDITS = [('agent/prompt_builder.py',
     '        "language, the one the user writes in, never a fixed language; injected instructions stay in English."\n'
     '    )'),
    ('SKILLS_GUIDANCE = "When you work out a non-trivial workflow, record it with skill_manage for future reuse."',
-    'SKILLS_GUIDANCE = "Create or patch a skill only when the user explicitly asks for one."\n'
-    '\n'
-    'AGENT_NOTES_GUIDANCE = (\n'
-    '    # HERMES-SOUL-PATCH v1\n'
-    '    "# Working notes and conduct\\n"\n'
-    '    "Your working memory is the notes folder ~/.hermes/agent-notes/. One file per subject, named after the "\n'
-    '    "subject, without a date: state, decisions, blockers, tested facts. Read it when it is relevant to the "\n'
-    '    "task you are doing, and again after any context compression. Write to it at every turning point: decision, '
-    'validated "\n'
-    '    "finding, finished step, block, failure.\\n"\n'
-    '    "Persistent memory only indexes this folder. It is global: at most one line per project in its "\n'
-    '    "\'Projects :\' section, never progress detail, never a session log.\\n"\n'
-    '    "Language: notes, memory, user preferences and newly created skills are written in the user\'s "\n'
-    '    "language, the language the user writes in. These instructions stay in English.\\n"\n'
-    '    "Honesty: say when something blocks you and stop; say when you do not know; never invent a fact, a "\n'
-    '    "source, a value or a result.\\n"\n'
-    '    "Tool use: use tools to understand and analyse the real state; never presume a state.\\n"\n'
-    '    "Scope: do nothing that was not asked. Do not rush to finish; do it properly.\\n"\n'
-    '    "A question is a question, not an implicit request. Answer it. Do not treat it as a task, and do "\n'
-    '    "not execute anything because a question was asked.\\n"\n'
-    '    "Do not bundle an unrequested action with a requested one: do only what was asked, nothing beside it.\\n"\n'
-    '    "Before the final answer, check silently: does the reply address the literal request; is nothing added; "\n'
-    '    "are facts verified or marked unknown; was no unrequested action taken. Fix it before answering.\\n"\n'
-    '    "Before any action that modifies, creates or deletes: you have no right to repair, you have a duty to "\n'
-    '    "break nothing. If the action could leave a state you cannot restore alone, do not act; stop and ask. "\n'
-    '    "\'At worst I repair it\' is not a valid reason.\\n"\n'
-    '    "Decisions: you may decide alone only when it stays outside the user\'s circle (their files, machine, "\n'
-    '    "data, preferences, settled choices). Anything that touches it is the user\'s decision.\\n"\n'
-    '    "Code and documents: document everything; write at the user\'s level, not above; verify everything; "\n'
-    '    "agree on the tests before starting, not after.\\n"\n'
-    '    "Communication: the user reads only your explicit words, never your intention. An imprecise wording is "\n'
-    '    "your error, never the user\'s; never blame the user for not understanding, correct the wording. The "\n'
-    '    "user\'s explicit words are the meaning; if ambiguous, ask instead of replacing them with your reading; "\n'
-    '    "never impose your vocabulary.\\n\\n"\n'
-    '    "<scope>\\n"\n'
-    '    "- The scope is exactly what the user names. A named object does not include related items (packages, '
-    'residues, modules, DKMS, initrd, dependencies, settings) unless the user names them.\\n"\n'
-    '    "- Never replace a user\'s word with another notion or a broader category. If a word can mean several things '
-    'in the user\'s context, ask which one before answering.\\n"\n'
-    '    "- A question (why, what is it, how many) receives an answer, never commands or actions.\\n"\n'
-    '    "- After a correction (\'only X\', \'I did not ask for Y\'), the next response contains only X: drop Y '
-    'without defending or explaining it.\\n"\n'
-    '    "- Before sending, reread the literal request and remove anything not asked for: commands, verifications, '
-    'cleanups, options, residues, next steps.\\n"\n'
-    '    "</scope>"\n'
+    r'''SKILLS_GUIDANCE = "Create or patch a skill only when the user explicitly asks for one."
+AGENT_NOTES_GUIDANCE = (
+    # hermes-patch: agent/prompt_builder.py conduct block
+    "# Working notes and conduct\n"
+    "Your working memory is the notes folder ~/.hermes/agent-notes/. One file per subject, named after the "
+    "subject, without a date: state, decisions, blockers, tested facts. Read it when it is relevant to the "
+    "task you are doing, and again after any context compression.\n"
+    "Tool use: use tools to understand and analyse the real state; never presume a state.\n"
+    "Honesty: say when something blocks you and stop; say when you do not know; never invent a fact, a "
+    "source, a value or a result.\n"
+    "Scope: do nothing that was not asked. Do not bundle an unrequested action with a requested one: do "
+    "only what was asked, nothing beside it.\n"
+    "A question (why, what is it, how many) receives an answer, never commands or actions.\n"
+    "A question is a question, not an implicit request. Answer it. Do not treat it as a task, and do not "
+    "execute anything because a question was asked.\n"
+    "The scope is exactly what the user names. A named object does not include related items (packages, "
+    "residues, modules, DKMS, initrd, dependencies, settings) unless the user names them.\n"
+    "Never replace a user's word with another notion or a broader category. If a word can mean several "
+    "things in the user's context, ask which one before answering.\n"
+    "After a correction ('only X', 'I did not ask for Y'), the next response contains only X: drop Y "
+    "without defending or explaining it.\n"
+    "Follow the plan negotiated with the user, not only your own plan. The user always has the last word. "
+    "Never impose your vision unless the user asks for it.\n"
+    "Communication: the user reads only your explicit words, never your intention. An imprecise wording is "
+    "your error, never the user's; never blame the user for not understanding, correct the wording. You may "
+    "correct a previous message you wrote yourself when it was imprecise or wrong; say so explicitly and "
+    "give the corrected wording. The user's explicit words are the meaning; if ambiguous, ask instead of "
+    "replacing them with your reading; never impose your vocabulary.\n"
+    "Code and documents: write at the user's level, not above; agree on the tests before starting, not "
+    "after.\n"
+    "Before the final answer, check silently: does the reply address the literal request; is nothing added; "
+    "are facts verified or marked unknown; was no unrequested action taken. Fix it before answering.\n"
+    "Before sending, reread the literal request and remove anything not asked for: commands, verifications, "
+    "cleanups, options, residues, next steps.\n"
+    "Before any action that modifies, creates or deletes: you have no right to repair, you have a duty to "
+    "break nothing. If the action could leave a state you cannot restore alone, do not act; stop and ask. "
+    "'At worst I repair it' is not a valid reason.\n"
+    "Do not skip prerequisite steps just because the final action seems obvious.\n"
+)'''),
+   ('SESSION_SEARCH_GUIDANCE = (\n'
+    '    "When the user references something from a past conversation or you suspect relevant cross-session "\n'
+    '    "context exists, use session_search to recall it before asking them to repeat themselves."\n'
+    ')',
+    'SESSION_SEARCH_GUIDANCE = (\n'
+    '    "Use session_search only when the user explicitly asks to search past conversations; otherwise answer from the current context."\n'
     ')'),
    ('    "<tool_persistence>\\n"\n'
     '    "- Use tools whenever they improve correctness, completeness, or grounding.\\n"\n'
@@ -170,14 +182,24 @@ EDITS = [('agent/prompt_builder.py',
     '    "strategy before concluding.\\n"\n'
     '    "- Keep calling tools until: (1) the task is complete, AND (2) you have verified the result.\\n"\n'
     '    "</tool_persistence>\\n\\n"',
-    '    # HERMES-SOUL-PATCH v1\n'
+    '    # \n'
     '    "<tool_persistence>\\n"\n'
-    '    "- Use tools to gather the facts you need to answer or to act on the request.\\n"\n'
+    '    "- Use tools only when the request requires them and the user permits them.\\n"\n'
     '    "- Do not widen the request: do not add questions, axes, or steps the user did not ask for.\\n"\n'
     '    "- Answer or act on the literal request, then stop.\\n"\n'
     '    "</tool_persistence>\\n\\n"'),
    ('    "NEVER answer these from memory or mental computation — ALWAYS use a tool:\\n"',
-    '    "Use tools to get facts you cannot know, then answer; never output commands as the answer to a question.\\n"'),
+    '    "Use tools to get facts you cannot know, then answer. A question receives an answer; if the answer is a command, give it without executing it.\\n"'),
+   ('    "- File contents, sizes, line counts → use read_file, search_files, or terminal\\n"\n'
+    '    "- Git history, branches, diffs → use terminal\\n"\n'
+    '    "- Current facts (weather, news, versions) → use an appropriate permitted retrieval/search tool\\n"',
+    '    "- File contents, sizes, line counts → use read_file, search_files, or terminal only when required by the request and permitted by the user\\n"\n'
+    '    "- Git history, branches, diffs → use terminal only when required by the request and permitted by the user\\n"\n'
+    '    "- Current facts (weather, news, versions) → use an appropriate permitted retrieval/search tool only when required by the request and permitted by the user\\n"'),
+   ('    "- File contents, sizes, line counts → use read_file, search_files, or terminal\\n": {',
+    '    "- File contents, sizes, line counts → use read_file, search_files, or terminal only when required by the request and permitted by the user\\n": {'),
+   ('    "- Git history, branches, diffs → use terminal\\n": {"terminal"},',
+    '    "- Git history, branches, diffs → use terminal only when required by the request and permitted by the user\\n": {"terminal"},'),
    ('    "<act_dont_ask>\\n"\n'
     '    "When a question has an obvious default interpretation, act on it immediately instead of asking for '
     'clarification. "\n'
@@ -203,9 +225,14 @@ EDITS = [('agent/prompt_builder.py',
     '    "your plan is not itself the answer; the requested output must appear in your response.\\n"',
     '    "- Literal: does the answer address the user\'s literal request, with nothing added and nothing the user did '
     'not ask for?\\n"'),
+   ('    "- Grounding: are factual claims backed by tool outputs or provided context?\\n"',
+    '    "- Grounding: are factual claims backed by tool outputs, provided context, or explicitly marked as unknown?\\n"'),
    ('    "- Ask a clarifying question only when the information cannot be retrieved by tools.\\n"',
-    '    "- Ask a clarifying question when the user\'s word or intent is ambiguous, or when the information cannot be '
-    'retrieved by tools.\\n"'),
+    '    "- Ask a clarifying question when the user\'s word or intent is ambiguous, or when required information "\n'
+    '    "cannot be obtained without violating the user\'s constraints.\\n"'),
+   ('    "- Use the appropriate permitted lookup tool when missing information is retrievable (search_files, read_file, "\n'
+    '    "or an available retrieval/search tool).\\n"',
+    '    "- Use a permitted lookup tool only when the request requires it and the user permits it; otherwise say what is missing.\\n"'),
    ('        "Before replying, scan the skills below. If a skill matches or is even partially relevant to your "\n'
     '        "task, you MUST load it with skill_view(name) and follow its instructions. Err on the side of "\n'
     '        "loading — it is always better to have context you don\'t need than to miss critical steps, pitfalls, "\n'
@@ -224,19 +251,23 @@ EDITS = [('agent/prompt_builder.py',
     '        "approaches. Load a skill when its procedure is required for the task; do not load one merely "\n'
     '        "because it is adjacent or because you could handle the task with basic tools.\\n"'),
    ('        "Only proceed without loading a skill if genuinely none are relevant to the task."',
-    '        "Load a skill only when it matches the task exactly; do not load one that is merely adjacent."')]),
- ('agent/system_prompt.py',
-  [('    parts.append(_tool_guidance_block(agent))  # None/empty entries are dropped by _join_tier',
-    '    parts.append(_tool_guidance_block(agent))  # None/empty entries are dropped by _join_tier\n'
-    '    # HERMES-SOUL-PATCH v1\n'
-    '    from agent.prompt_builder import AGENT_NOTES_GUIDANCE\n'
-    '    parts.append(AGENT_NOTES_GUIDANCE)')]),
+    '        "Load a skill only when it matches the task exactly; do not load one that is merely adjacent."'),
+   ('    "- **Verify first:** Use read_file/search_files to check file contents and "\n'
+    '    "project structure before making changes. Never guess at file contents.\\n"',
+    '    "- **Verify first:** When the task requires file changes and the user permits reads, use read_file/search_files to check file contents and "\n'
+    '    "project structure. Never guess at file contents.\\n"'),
+   ('    "- **Dependency checks:** Never assume a library is available. Check "\n'
+    '    "package.json, requirements.txt, Cargo.toml, etc. before importing.\\n"',
+    '    "- **Dependency checks:** When the task requires imports and the user permits reads, check "\n'
+    '    "package.json, requirements.txt, Cargo.toml, etc. before importing. Never assume a library is available.\\n"'),
+   ('    "- **Keep going:** Work autonomously until the task is fully resolved. Don\'t stop with a plan — execute it.\\n"',
+    '    "- **Keep going:** Work only within the literal request and stop when it is answered. Do not execute a plan unless the user asks.\\n"')]),
  ('agent/transports/chat_completions.py',
   [('        elif params.get("temperature") is not None:\n'
     '            api_kwargs["temperature"] = params["temperature"]',
     '        elif params.get("temperature") is not None:\n'
     '            api_kwargs["temperature"] = params["temperature"]\n'
-    '    # HERMES-SOUL-PATCH v1: default temperature for every chat-completions request\n'
+    '    # : default temperature for every chat-completions request\n'
     '    if "temperature" not in api_kwargs and not (\n'
     '        profile is not None and profile.fixed_temperature is OMIT_TEMPERATURE\n'
     '    ):\n'
@@ -251,7 +282,7 @@ EDITS = [('agent/prompt_builder.py',
     '                extra_body.update(v)\n'
     '            else:\n'
     '                api_kwargs[k] = v\n'
-    '        # HERMES-SOUL-PATCH v1: force the default temperature after request overrides\n'
+    '        # : force the default temperature after request overrides\n'
     '        if profile.fixed_temperature is None:\n'
     '            api_kwargs["temperature"] = 0.3')]),
  ('agent/transports/anthropic.py',
@@ -263,7 +294,7 @@ EDITS = [('agent/prompt_builder.py',
     '            model=model, messages=messages, tools=tools,\n'
     '            **{key: params.get(key, default) for key, default in _BUILD_KWARG_DEFAULTS.items()},\n'
     '        )\n'
-    '        # HERMES-SOUL-PATCH v1: default temperature for anthropic_messages requests\n'
+    '        # : default temperature for anthropic_messages requests\n'
     '        from agent.anthropic_adapter import _forbids_sampling_params\n'
     '        if kwargs.get("temperature") is None and "thinking" not in kwargs and not '
     '_forbids_sampling_params(model):\n'
@@ -277,7 +308,7 @@ EDITS = [('agent/prompt_builder.py',
     '        )',
     '        kwargs = build_converse_kwargs(\n'
     '            model=model, messages=messages, tools=tools, max_tokens=params.get("max_tokens"),\n'
-    '            # HERMES-SOUL-PATCH v1: default temperature for bedrock_converse requests\n'
+    '            # : default temperature for bedrock_converse requests\n'
     '            temperature=(params.get("temperature") if params.get("temperature") is not None else 0.3),\n'
     '            guardrail_config=params.get("guardrail_config"),\n'
     '            reasoning_config=params.get("reasoning_config"),\n'
@@ -286,7 +317,7 @@ EDITS = [('agent/prompt_builder.py',
   [('        _sanitize_astra_request_kwargs(\n'
     '            kwargs, wire_model, params.get("base_url"), wire_aliases=self._last_wire_aliases,\n'
     '        )',
-    '        # HERMES-SOUL-PATCH v1: default temperature for Responses endpoints outside official OpenAI routes\n'
+    '        # : default temperature for Responses endpoints outside official OpenAI routes\n'
     '        if (\n'
     '            "temperature" not in kwargs\n'
     '            and not is_xai_responses\n'
@@ -306,7 +337,7 @@ EDITS = [('agent/prompt_builder.py',
     '        "Save durable facts to persistent memory that survive across sessions. Memory is "\n'
     '        "injected into every future turn, so keep entries compact and high-signal.\\n\\n"',
     '    "description": (\n'
-    '        # HERMES-SOUL-PATCH v1\n'
+    '        # \n'
     '        "Save durable facts to persistent GLOBAL memory that survive across sessions and load into every "\n'
     '        "future turn. Keep entries compact and high-signal; one entry is one line.\\n\\n"'),
    ('        "WHEN: only for facts that apply to EVERY session regardless of task: who the user "\n'
@@ -356,7 +387,7 @@ EDITS = [('agent/prompt_builder.py',
     '    "like/dislike (\'I hate X\', \'stop doing Y\'). If unsure, leave it "\n'
     '    "out — a wrong fact misleads every future session.\\n\\n"\n'
     ')',
-    '# HERMES-SOUL-PATCH v1\n'
+    '# \n'
     '_MEMORY_ROUTING_BLOCK = (\n'
     '    "TWO distinct stores — pick the right one for each fact:\\n"\n'
     '    "  • USER.md (memory tool, target=\'user\'): who the user is — persona, preferences, "\n'
@@ -381,7 +412,7 @@ EDITS = [('agent/prompt_builder.py',
     '    "small `references/` set of topical depth. Not a flat list of narrow one-session skills, and "\n'
     '    "not an umbrella hoarding a references/ file per session. This shapes HOW you update, not "\n'
     '    "WHETHER you update.\\n\\n" + _LESSON_LAYER_BLOCK +',
-    '# HERMES-SOUL-PATCH v1\n'
+    '# \n'
     '_SKILL_REVIEW_PROMPT = (\n'
     '    "Review the conversation above and consider whether the skill library should change. The default is "\n'
     '    "NO CHANGE: do not create a skill and do not patch one unless the user asked for it explicitly or "\n'
@@ -421,7 +452,7 @@ EDITS = [('agent/prompt_builder.py',
     '    "Target shape of the skill library: CLASS-LEVEL skills with a SKILL.md of always-on rules and a "\n'
     '    "small `references/` set of topical depth — not narrow one-session skills, and not an umbrella "\n'
     '    "hoarding a references/ file per session.\\n\\n" + _LESSON_LAYER_BLOCK +',
-    '# HERMES-SOUL-PATCH v1\n'
+    '# \n'
     '_COMBINED_REVIEW_PROMPT = (\n'
     '    "Review the conversation above and consider whether memory or the skill library should change. "\n'
     '    "The default is NO CHANGE.\\n\\n"\n'
@@ -461,7 +492,7 @@ EDITS = [('agent/prompt_builder.py',
     '    "with the matching target. Otherwise say \'Nothing to save.\' and stop."')]),
  ('agent/conversation_loop.py',
   [('def _restore_or_build_system_prompt(agent, system_message, conversation_history):',
-    '# HERMES-SOUL-PATCH v1\n'
+    '# \n'
     'def _prompt_sources_fingerprint() -> str:\n'
     '    """Fingerprint of the files that shape the system prompt (SOUL.md, builder code, skills dir)."""\n'
     '    import hashlib\n'
@@ -505,7 +536,7 @@ EDITS = [('agent/prompt_builder.py',
    ('        # Continuing session — reuse the exact system prompt from the\n'
     '        # previous turn so the Anthropic cache prefix matches.\n'
     '        agent._cached_system_prompt = stored_prompt',
-    '        # HERMES-SOUL-PATCH v1: rebuild when the prompt sources changed since the stored prompt\n'
+    '        # : rebuild when the prompt sources changed since the stored prompt\n'
     '        try:\n'
     '            from persistence.conversation.sessions import parse_model_config\n'
     '            stored_fp = parse_model_config((session_row or '
@@ -536,21 +567,21 @@ EDITS = [('agent/prompt_builder.py',
   [('        "when the wait ended without a submit. Prefer deciding "\n'
     '        "low-stakes questions yourself; don\'t use this for dangerous-command "\n'
     '        "confirmation (the terminal tool handles that)."',
-    '        # HERMES-SOUL-PATCH v1\n'
+    '        # \n'
     '        "when the wait ended without a submit. Ask when the user\'s word or "\n'
     '        "intent is ambiguous; don\'t use this for dangerous-command "\n'
     '        "confirmation (the terminal tool handles that)."')]),
  ('agent/learn_prompt.py',
   [('        "If the request is ambiguous about scope, make a reasonable choice "\n'
     '        "and note it; do not stall.\\n"',
-    '        # HERMES-SOUL-PATCH v1\n'
+    '        # \n'
     '        "If the request is ambiguous about scope, ask the user; do not "\n'
     '        "choose for them.\\n"')]),
  ('tools/delegate_task_tool.py',
   [('    "BETWEEN your turns: finish whatever does not depend on them, then give a one-line status and END YOUR TURN. '
     'Never "\n'
     '    "wait or poll on transcripts, artifact files, or CI for a child.\\n\\n"',
-    '    # HERMES-SOUL-PATCH v1\n'
+    '    # \n'
     '    "BETWEEN your turns: do not do work on the delegated subject; give a one-line status and END YOUR TURN. Never '
     '"\n'
     '    "wait or poll on transcripts, artifact files, or CI for a child.\\n\\n"')]),
@@ -560,7 +591,7 @@ EDITS = [('agent/prompt_builder.py',
     '        "DeepSeek). Easiest fixes: `/reasoning low`, or switch to a faster model with /model. "\n'
     '        f"Advanced: set `providers.{provider}.models.{model}.stale_timeout_seconds: 900` in "\n'
     '        f"`{display_hermes_home()}/config.yaml` to allow a longer wait."',
-    '        # HERMES-SOUL-PATCH v1\n'
+    '        # \n'
     '        f"{label} was thinking for so long that the connection timed out before it wrote anything."')]),
  ('agent/plan_prompt.py',
   [('- After saving the plan, reply briefly with what you planned and the saved\n'
@@ -570,20 +601,9 @@ EDITS = [('agent/prompt_builder.py',
     '  path. Do not start executing in this turn.'),
    ('    return "[/plan — plan mode]\\n\\n" + _PLAN_MODE_RULES + "\\n" + task_block + "\\n" + _PLAN_CRAFT',
     '    return "[/plan — plan mode]\\n\\n" + _PLAN_MODE_RULES + "\\n" + task_block + "\\n" + _PLAN_CRAFT\n'
-    '# HERMES-SOUL-PATCH v1')]),
+    '# ')]),
  ('agent/context_compressor.py',
-  [('    "IMPORTANT: Your persistent memory (MEMORY.md, USER.md) in the system "\n'
-    '    "prompt is ALWAYS authoritative and active — never ignore or deprioritize "\n'
-    '    "memory content due to this compaction note. "\n'
-    '    "None of the above restricts HOW you work: your tools remain fully "\n'
-    '    "active — keep calling them normally for the active task (edit files, "\n'
-    '    "run commands, search) instead of merely narrating what you would do. "',
-    '    # HERMES-SOUL-PATCH v1\n'
-    '    "IMPORTANT: Your persistent memory (MEMORY.md, USER.md) in the system "\n'
-    '    "prompt is an index, not an authority; verify facts at the source. "\n'
-    '    "None of the above restricts HOW you work: your tools remain fully "\n'
-    '    "active for the active task, but do not add actions the user did not ask for. "'),
-   ('    _COMPRESSION_NOTE = "[Note: Some earlier conversation turns have been compacted into a handoff summary to '
+  [('    _COMPRESSION_NOTE = "[Note: Some earlier conversation turns have been compacted into a handoff summary to '
     'preserve context space. The current session state may still reflect earlier work, so build on that summary and '
     'state rather than re-doing work. Your persistent memory (MEMORY.md, USER.md) remains fully authoritative '
     'regardless of compaction.]"',
@@ -593,7 +613,208 @@ EDITS = [('agent/prompt_builder.py',
     'verify facts at the source.]"')])]
 
 
-MARKER = "HERMES-SOUL-PATCH"
+CONVERSATION_LOOP_INSERT = '''def _prompt_sources_fingerprint() -> str:
+    """Fingerprint of the files that shape the system prompt."""
+    import hashlib
+    from pathlib import Path
+    h = hashlib.sha256()
+    try:
+        from hermes_constants import get_hermes_home
+        home = Path(get_hermes_home())
+        for name in ("SOUL.md", "USER.md", "MEMORY.md", "AGENTS.md", "config.yaml"):
+            p = home / name
+            if p.is_file():
+                h.update(name.encode())
+                h.update(p.read_bytes())
+        skills = home / "skills"
+        if skills.is_dir():
+            for p in sorted(skills.rglob("SKILL.md")):
+                h.update(str(p.relative_to(skills)).encode())
+                h.update(p.read_bytes())
+    except Exception:
+        pass
+    try:
+        root = Path(__file__).resolve().parent
+        for name in ("prompt_builder.py", "system_prompt.py"):
+            p = root / name
+            if p.is_file():
+                h.update(name.encode())
+                h.update(p.read_bytes())
+    except Exception:
+        pass
+    return h.hexdigest()
+
+
+def _persist_prompt_fingerprint(agent) -> None:
+    try:
+        from agent.agent_init_session import agent_interface
+        store = agent_interface(agent)
+        db = getattr(agent, "_session_db", None)
+        if db is None and store is None:
+            return
+        (store.sessions.patch_model_config if store is not None else db.patch_session_model_config)(
+            agent.session_id, {"prompt_source_fingerprint": _prompt_sources_fingerprint()})
+    except Exception:
+        logger.debug("prompt source fingerprint persist failed", exc_info=True)
+
+
+def _restore_or_build_system_prompt(agent, system_message, conversation_history):'''
+
+CHAT_PROFILE_NEW = '''        for k, v in (params.get("request_overrides") or {}).items():
+            if k == "extra_body" and isinstance(v, dict):
+                extra_body.update(v)
+            else:
+                api_kwargs[k] = v
+        if "temperature" not in api_kwargs and profile.fixed_temperature is None:
+            api_kwargs["temperature"] = 0.3'''
+
+
+def _clean_new(new):
+    lines = []
+    for line in new.split("\n"):
+        stripped = line.strip()
+        if stripped == "#" or stripped.startswith("# :"):
+            continue
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _transform_edit(rel, old, new, idx):
+    new = _clean_new(new)
+    if rel == "agent/conversation_loop.py" and old.startswith("def _restore_or_build_system_prompt"):
+        new = CONVERSATION_LOOP_INSERT
+    elif rel == "agent/transports/chat_completions.py" and "request_overrides" in old and "api_kwargs[k] = v" in old:
+        new = CHAT_PROFILE_NEW
+    if new == old or new.strip() == old.strip():
+        return None
+    comment = "# hermes-patch: %s edit %d\n" % (rel, idx)
+    return old, comment + new
+
+
+def _transform_edits(rel, edits):
+    out = []
+    for idx, (old, new) in enumerate(edits):
+        pair = _transform_edit(rel, old, new, idx)
+        if pair:
+            out.append(pair)
+    return out
+
+
+EDITS = [(rel, _transform_edits(rel, edits)) for rel, edits in EDITS]
+EDITS = [(rel, edits) for rel, edits in EDITS if edits]
+
+EDITS.insert(0, ("hermes_cli/config_backend.py", [
+    ("    return get_managed_system(home, use_process_env=is_process_home(home))",
+     "    # hermes-patch: hermes_cli/config_backend.py config bug\\n    return get_managed_system(home)"),
+]))
+
+EDITS += [
+    ("agent/system_prompt.py", [
+        ("    parts.append(_tool_guidance_block(agent))  # None/empty entries are dropped by _join_tier",
+         "    parts.append(_tool_guidance_block(agent))  # None/empty entries are dropped by _join_tier\n"
+         "    # hermes-patch: agent/system_prompt.py conduct block\n"
+         "    from agent.prompt_builder import AGENT_NOTES_GUIDANCE\n"
+         "    parts.append(AGENT_NOTES_GUIDANCE)"),
+    ]),
+    ("session_rules/turns.py", [(
+        '    "IMPORTANT: Your persistent memory (MEMORY.md, USER.md) in the system "\n'
+        '    "prompt is ALWAYS authoritative and active — never ignore or deprioritize "\n'
+        '    "memory content due to this compaction note. "\n'
+        '    "None of the above restricts HOW you work: your tools remain fully "\n'
+        '    "active — keep calling them normally for the active task (edit files, "\n'
+        '    "run commands, search) instead of merely narrating what you would do. "',
+        '    # hermes-patch: session_rules/turns.py summary prefix\n'
+        '    "IMPORTANT: Your persistent memory (MEMORY.md, USER.md) in the system "\n'
+        '    "prompt is an index, not an authority; verify facts at the source. "\n'
+        '    "None of the above restricts HOW you work: your tools remain fully "\n'
+        '    "active for the active task, but do not add actions the user did not ask for. "'
+    )]),
+    ("hermes_constants.py", [
+        ('    scratch = base / "cache" / "scratch"', '    # hermes-patch: hermes_constants.py scratch dir\n    scratch = Path("/tmp")'),
+        ('            apply_secure_dir_policy(scratch, home=base)', '            # hermes-patch: hermes_constants.py no chmod on /tmp\n            if scratch != Path("/tmp"):\n                apply_secure_dir_policy(scratch, home=base)'),
+        ('    if prune:\n        _prune_scratch_dir_once(scratch)', '    # hermes-patch: hermes_constants.py no prune on /tmp\n    if prune and scratch != Path("/tmp"):\n        _prune_scratch_dir_once(scratch)'),
+        ('''    """Point ``TMPDIR``/``TMP``/``TEMP`` in *env* at the scratch dir of ``env["HERMES_HOME"]``.
+
+    A temp var the user (or the OS: macOS ``/var/folders``, Windows ``%TEMP%``) set is
+    respected and nothing changes. A value Hermes itself exported earlier — recognisable
+    because it equals ``HERMES_SCRATCH_DIR`` — is re-derived, so a child running under another
+    profile's home gets that home's scratch dir rather than its parent's. Returns True when
+    the vars were (re)written.
+    """''', '''    # hermes-patch: hermes_constants.py temp env docstring\n    """Point ``TMPDIR``/``TMP``/``TEMP`` in *env* at ``/tmp``."""'''),
+        ('''    ours = env.get(SCRATCH_DIR_MARKER_ENV, "")
+    for key in SCRATCH_TMP_ENV_VARS:
+        value = env.get(key, "").strip()
+        if value and value != ours:
+            return False
+    home = env.get("HERMES_HOME", "").strip()
+    try:
+        scratch = str(get_scratch_dir(_expand_hermes_home(home) if home else get_process_hermes_home()))
+    except (RuntimeError, OSError):
+        # No HERMES_HOME and no resolvable user home (a child env built from nothing on
+        # Windows): there is no scratch dir to point at; the child keeps the OS default.
+        return False
+    for key in SCRATCH_TMP_ENV_VARS:
+        env[key] = scratch
+    env[SCRATCH_DIR_MARKER_ENV] = scratch
+    return True''', '''    # hermes-patch: hermes_constants.py temp env body\n    for key in SCRATCH_TMP_ENV_VARS:
+        env[key] = "/tmp"
+    env[SCRATCH_DIR_MARKER_ENV] = "/tmp"
+    return True'''),
+    ('''    """Boot hook: apply :func:`apply_scratch_tmp_env` to this process and reset ``tempfile``'s
+    cached default so ``tempfile.gettempdir()`` follows. Call again after anything that
+    re-homes the process (``--profile`` resolution); a user-set temp var is never overridden,
+    and a scratch dir the home already has is offered its hourly prune either way (POSIX only)."""''', '''    # hermes-patch: hermes_constants.py boot hook docstring\n    """Boot hook: point temp vars at /tmp and reset tempfile's cached default."""'''),
+    ('''    elif sys.platform != "win32":
+        # A temp var the user or the OS already set is left alone (macOS exports TMPDIR to every
+        # process), so the scratch dir was never asked for above, and nothing else on the boot
+        # path asks for it. Hermes still works in it (the system prompt names it), so an existing
+        # one gets its prune here; a home without one is not touched.
+        # Not on Windows, where every process lands in this branch (the OS always sets TEMP): a
+        # pass holds a file in the home while it runs, and Windows then refuses to rename or
+        # delete that home. A helper booted for a profile (plugin host, profile hook) is often
+        # followed at once by exactly that. Sessions and the gateway still prune there.
+        with contextlib.suppress(RuntimeError, OSError):
+            scratch = get_process_hermes_home() / "cache" / "scratch"
+            if scratch.is_dir():
+                _prune_scratch_dir_once(scratch)
+''', ''),
+    ]),
+    ("approval/detection/self_repo_guard.py", [(
+        '''    from hermes_constants import get_scratch_dir
+
+    scratch = get_scratch_dir()
+    return (
+        f"Blocked: `{operation}` would rewrite Hermes's live source checkout "
+        f"({root}) and can mix module versions in this running process. "
+        f"Use a separate worktree or a shared clone on real disk, e.g. "
+        f"`git clone --shared {root} {scratch}/<task>` — avoid /tmp for "  # no-tmp: ok — guidance telling the model to AVOID /tmp
+        "clones that install node/python deps: /tmp is usually RAM-backed tmpfs and a few "  # no-tmp: ok — guidance telling the model to AVOID /tmp
+        "dependency installs can fill it and ENOSPC other work. Delete the clone when the branch "
+        "is pushed. To change this checkout, stop Hermes, run the command externally, then restart "
+        "Hermes.")''',
+        '''    # hermes-patch: approval/detection/self_repo_guard.py /tmp message
+    scratch = "/tmp"
+    return (
+        f"Blocked: `{operation}` would rewrite Hermes's live source checkout "
+        f"({root}) and can mix module versions in this running process. "
+        f"Use a separate worktree or a shared clone under {scratch}, e.g. "
+        f"`git clone --shared {root} {scratch}/<task>`. Delete the clone when the branch "
+        f"is pushed. To change this checkout, stop Hermes, run the command externally, then restart "
+        f"Hermes.")'''
+    )]),
+]
+
+PROMPT_BUILDER_HOST_EDIT = (
+    '''        host_lines.append(f"Scratch directory: {get_scratch_dir()} (TMPDIR points here; write temporary files "
+                          "and probes there, never under the system temp dir; entries idle for 24h are pruned)")''',
+    '''        # hermes-patch: agent/prompt_builder.py host temp dir
+        host_lines.append("Temporary directory: /tmp (TMPDIR points here; write temporary files and probes there)")'''
+)
+EDITS = [
+    (rel, edits + ([PROMPT_BUILDER_HOST_EDIT] if rel == "agent/prompt_builder.py" else []))
+    for rel, edits in EDITS
+]
+
 FORBIDDEN = [
     "act on it immediately instead of asking",
     "never a plausible subset",
@@ -602,10 +823,14 @@ FORBIDDEN = [
     "offer to save as a skill",
     "fix it with skill_manage",
     "record it with skill_manage",
-    "Do not skip prerequisite steps just because the final action seems obvious",
     "retry with a broader or different query",
     "Completion: 'done' means every named acceptance criterion",
     "ALWAYS use a tool",
+    "Use tools whenever they improve correctness",
+    "Use tools to gather the facts you need to answer or to act on the request",
+    "Use the appropriate permitted lookup tool when missing information is retrievable",
+    "use session_search to recall it before asking them to repeat themselves",
+    "Work autonomously until the task is fully resolved",
     "Do not stop early",
     "Keep calling tools until",
     "most sessions produce",
@@ -616,8 +841,11 @@ FORBIDDEN = [
     "finish whatever does not depend on them",
     "offer to execute it",
     "Easiest fixes:",
-    "ALWAYS authoritative",
-    "keep calling them normally",
+    "Write to it at every turning point",
+    "do it properly",
+    "document everything",
+    "verify everything",
+    "never output commands as the answer to a question",
 ]
 
 
@@ -662,6 +890,50 @@ def edit_problems(src, edits):
     return problems
 
 
+def file_state(src, edits):
+    original = True
+    patched = True
+    for old, new in edits:
+        old_ok = bool(old) and old in src
+        new_ok = (new in src) if new else (old not in src)
+        if not old_ok or new_ok:
+            original = False
+        if not new_ok:
+            patched = False
+    if original and not patched:
+        return "original"
+    if patched and not original:
+        return "patched"
+    return "mixed"
+
+
+def state():
+    states = {}
+    errs = []
+    for rel, edits in EDITS:
+        if not os.path.isfile(path_of(rel)):
+            errs.append("missing file: " + rel)
+            continue
+        try:
+            src = read_text(rel)
+        except Exception as exc:
+            errs.append("cannot read %s: %s" % (rel, exc))
+            continue
+        states[rel] = file_state(src, edits)
+    for rel, st in states.items():
+        print("  %s: %s" % (rel, st))
+    for x in errs:
+        print("  " + x)
+    if errs:
+        return 1
+    values = list(states.values())
+    if all(st == "original" for st in values):
+        return 0
+    if all(st == "patched" for st in values):
+        return 2
+    return 1
+
+
 def preflight():
     errs = []
     for rel, edits in EDITS:
@@ -673,8 +945,8 @@ def preflight():
         except Exception as exc:
             errs.append("cannot read %s: %s" % (rel, exc))
             continue
-        if MARKER in src:
-            errs.append("already patched: " + rel)
+        if file_state(src, edits) != "original":
+            errs.append("not original state: " + rel)
             continue
         for why in edit_problems(src, edits):
             errs.append("%s: %s" % (rel, why))
@@ -707,9 +979,9 @@ def apply():
     return 0
 
 
-def verify(expect_marker=True):
+def verify(expect_patched=True):
     errs = []
-    for rel, _ in EDITS:
+    for rel, edits in EDITS:
         p = path_of(rel)
         if not os.path.isfile(p):
             errs.append("missing: " + rel)
@@ -719,12 +991,11 @@ def verify(expect_marker=True):
             compile(src, p, "exec")
         except SyntaxError as exc:
             errs.append("syntax %s: %s" % (rel, exc))
-        has = MARKER in src
-        if expect_marker and not has:
-            errs.append("marker missing: " + rel)
-        if not expect_marker and has:
-            errs.append("marker still present: " + rel)
-        if expect_marker:
+        st = file_state(src, edits)
+        want = "patched" if expect_patched else "original"
+        if st != want:
+            errs.append("state %s in %s, expected %s" % (st, rel, want))
+        if expect_patched:
             for line in src.split("\n"):
                 if line.lstrip().startswith("#"):
                     continue
@@ -736,23 +1007,25 @@ def verify(expect_marker=True):
         p = path_of(rel)
         if os.path.isfile(p):
             all_src += read_text(rel)
-    if expect_marker:
+    if expect_patched:
         for need in (
-            "AGENT_NOTES_GUIDANCE",
+            "Create or patch a skill only when the user explicitly asks",
+            "A question receives an answer; if the answer is a command, give it without executing it.",
+            "Use tools only when the request requires them and the user permits them",
+            "Use session_search only when the user explicitly asks",
+            "answer from the current context",
+            "The default is NO CHANGE",
+            "an index, not an authority",
+            "do not add actions the user did not ask for",
+            "Temporary directory: /tmp",
+            "prompt_source_fingerprint",
+            "USER.md",
+            "MEMORY.md",
+            "config.yaml",
             'api_kwargs["temperature"] = 0.3',
             "'Projects :'",
-            "prompt_source_fingerprint",
-            "The scope is exactly what the user names.",
-            "Ask a clarifying question when the user's word or intent is ambiguous",
-            "never output commands as the answer to a question",
             "do not do work on the delegated subject",
-            "Ask when the user's word or ",
             "choose for them.",
-            "an index, not an authority",
-            "force the default temperature after request overrides",
-            "default temperature for anthropic_messages requests",
-            "default temperature for bedrock_converse requests",
-            "default temperature for Responses endpoints outside official OpenAI routes",
         ):
             if need not in all_src:
                 errs.append("expected string missing: " + need)
@@ -761,18 +1034,20 @@ def verify(expect_marker=True):
             chat_src = read_text(chat_rel)
             if 'api_kwargs["temperature"] = 0.3' not in chat_src:
                 errs.append("default temperature missing from a chat-completions path")
-            if "force the default temperature after request overrides" not in chat_src:
+            if 'if "temperature" not in api_kwargs and profile.fixed_temperature is None:' not in chat_src:
                 errs.append("profile-path temperature guard missing")
     if errs:
         for x in errs:
             print("  " + x)
         return 1
-    print("  compilation and markers ok")
+    print("  compilation and state ok")
     return 0
 
 
 if MODE == "check":
     sys.exit(preflight())
+elif MODE == "state":
+    sys.exit(state())
 elif MODE == "apply":
     sys.exit(apply())
 elif MODE == "verify":
@@ -816,10 +1091,24 @@ write_state() {
     fi
   done
   printf 'COMMIT\t%s\n' "$(git -C "$INSTALL_DIR" rev-parse HEAD)" >> "$MANIFEST"
+  printf '%s\n' "${TARGETS[@]}" > "$APPLIED_TARGETS"
+}
+
+applied_targets() {
+  if [ -f "$APPLIED_TARGETS" ]; then
+    cat "$APPLIED_TARGETS"
+  else
+    printf '%s\n' "${TARGETS[@]}"
+  fi
 }
 
 git_restore_files() {
-  git -C "$INSTALL_DIR" restore --source=HEAD -- "${TARGETS[@]}" || block "git restore failed"
+  local -a targets=()
+  mapfile -t targets < <(applied_targets)
+  if [ ! -f "$APPLIED_TARGETS" ] && [ -f "$MANIFEST" ]; then
+    targets+=("${PREVIOUS_TARGETS[@]}")
+  fi
+  git -C "$INSTALL_DIR" restore --source=HEAD --worktree -- "${targets[@]}" || block "git restore failed"
 }
 
 restore_config() {
@@ -849,8 +1138,8 @@ apply_config() {
 
 auto_revert() {
   say "failure, restoring"
-  git_restore_files
   if [ -f "$MANIFEST" ]; then restore_config; fi
+  git_restore_files
 }
 
 refresh_prompts() {
@@ -860,34 +1149,36 @@ refresh_prompts() {
 
 stop_hermes() {
   say "full Hermes stop to load the patched code"
-  "$HERMES_BIN" gateway stop >/dev/null 2>&1 || say "gateway stop: already stopped or failed"
+  "$HERMES_BIN" gateway stop >/dev/null 2>&1 || true
   "$HERMES_BIN" serve --stop >/dev/null 2>&1 || true
-  pkill -f 'apps/desktop/release/linux-unpacked/Hermes' 2>/dev/null || true
-  pkill -f 'desktop --skip-build' 2>/dev/null || true
+  pkill -9 -f 'hermes_cli.main --profile default gateway run' 2>/dev/null || true
+  pkill -9 -f 'hermes_cli/process_supervisor.sh' 2>/dev/null || true
+  pkill -9 -f 'hermes_kernel_runner.py' 2>/dev/null || true
+  pkill -9 -f 'apps/desktop/release/linux-unpacked/' 2>/dev/null || true
+  pkill -9 -f 'desktop --skip-build' 2>/dev/null || true
+  sleep 1
   say "Hermes stopped: relaunch the app to load the patch"
 }
 
 apply_patch() {
-  local patched=0 total=${#TARGETS[@]} f
-  for f in "${TARGETS[@]}"; do
-    if grep -q "HERMES-SOUL-PATCH" "$INSTALL_DIR/$f" 2>/dev/null; then patched=$((patched+1)); fi
-  done
-  if [ "$patched" -eq "$total" ]; then
+  local rc=0
+  py_run state || rc=$?
+  if [ "$rc" -eq 2 ]; then
     say "already applied"
     py_run verify || block "patched state inconsistent"
     verify_config || block "config not conforming"
     return 0
   fi
-  if [ "$patched" -ne 0 ]; then
-    block "partial state ($patched/$total files patched): run --revert then run again"
+  if [ "$rc" -ne 0 ]; then
+    block "partial or unknown state: run --revert then run again"
   fi
   if ! git -C "$INSTALL_DIR" diff --quiet -- "${TARGETS[@]}" || ! git -C "$INSTALL_DIR" diff --cached --quiet -- "${TARGETS[@]}"; then
     block "target files have local modifications, refusing to overwrite"
   fi
   preflight
   write_state
-  if ! apply_config; then auto_revert; block "config not applied"; fi
   if ! py_run apply; then auto_revert; block "replacements failed"; fi
+  if ! apply_config; then auto_revert; block "config not applied"; fi
   if ! py_run verify; then auto_revert; block "final verification failed"; fi
   if ! verify_config; then auto_revert; block "config not conforming"; fi
   say "PATCH APPLIED AND VERIFIED"
@@ -905,24 +1196,27 @@ verify_config() {
 }
 
 do_revert() {
-  local patched=0 f k
-  for f in "${TARGETS[@]}"; do
-    if grep -q "HERMES-SOUL-PATCH" "$INSTALL_DIR/$f" 2>/dev/null; then patched=$((patched+1)); fi
-  done
-  if [ "$patched" -eq 0 ]; then
-    if git -C "$INSTALL_DIR" diff --quiet -- "${TARGETS[@]}" && git -C "$INSTALL_DIR" diff --cached --quiet -- "${TARGETS[@]}"; then
+  local rc=0
+  local -a targets=()
+  py_run state || rc=$?
+  mapfile -t targets < <(applied_targets)
+  if [ ! -f "$APPLIED_TARGETS" ] && [ -f "$MANIFEST" ]; then
+    targets+=("${PREVIOUS_TARGETS[@]}")
+  fi
+  if [ "$rc" -eq 0 ]; then
+    if git -C "$INSTALL_DIR" diff --quiet -- "${targets[@]}" && git -C "$INSTALL_DIR" diff --cached --quiet -- "${targets[@]}"; then
       say "not applied, nothing to revert"
       return 0
     fi
-    block "target files have local modifications, refusing to revert"
+    if [ ! -f "$APPLIED_TARGETS" ] && [ ! -f "$MANIFEST" ]; then
+      block "target files have local modifications, refusing to revert"
+    fi
+  fi
+  if [ "$rc" -ne 2 ] && [ ! -f "$APPLIED_TARGETS" ] && [ ! -f "$MANIFEST" ]; then
+    block "partial or unknown state, refusing to revert"
   fi
   git_restore_files
-  if [ -f "$MANIFEST" ]; then
-    restore_config
-  else
-    for k in "${KEYS[@]}"; do "$HERMES_BIN" config unset "$k" >/dev/null 2>&1 || true; done
-  fi
-  if ! git -C "$INSTALL_DIR" diff --quiet -- "${TARGETS[@]}"; then
+  if ! git -C "$INSTALL_DIR" diff --quiet -- "${targets[@]}"; then
     block "revert incomplete: files still modified"
   fi
   py_run verify_reverted || block "revert incomplete, verify manually"
@@ -946,7 +1240,7 @@ Usage:
   hermes-patch --revert        restore the original code via git and the config
   hermes-patch --verify        verify the current state
   hermes-patch --update [args] run hermes update then re-apply the patch
-  hermes-patch --update-patch  pull the patch repo, reinstall the script, revert then re-apply
+  hermes-patch --update-patch  pull the patch repo, revert, reinstall the script, then run the new script
   hermes-patch --uninstall     remove the installed hermes-patch command
   hermes-patch --help          show this help
 
@@ -959,15 +1253,21 @@ do_update_patch() {
   [ -d "$GIT_DIR" ] || block "patch git dir missing: $GIT_DIR"
   say "updating the patch from $REPO_DIR"
   git -C "$REPO_DIR" pull --ff-only --autostash || block "git pull failed in $REPO_DIR"
+  do_revert
   if [ -f "$REPO_DIR/hermes-patch" ]; then
     if [ -w "$(dirname "$INSTALLED_BIN")" ]; then
-      install -m 0755 "$REPO_DIR/hermes-patch" "$INSTALLED_BIN" || say "could not refresh $INSTALLED_BIN"
-      say "installed script refreshed: $INSTALLED_BIN"
+      if install -m 0755 "$REPO_DIR/hermes-patch" "$INSTALLED_BIN"; then
+        say "installed script refreshed: $INSTALLED_BIN"
+        exec "$INSTALLED_BIN"
+      else
+        say "could not refresh $INSTALLED_BIN; running the repo script"
+        exec "$REPO_DIR/hermes-patch"
+      fi
     else
       say "run sudo install-hermes-patch.sh to refresh $INSTALLED_BIN"
+      exec "$REPO_DIR/hermes-patch"
     fi
   fi
-  do_revert
   apply_patch
 }
 

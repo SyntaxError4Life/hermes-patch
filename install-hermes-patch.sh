@@ -64,24 +64,20 @@ Config (config.yaml, via hermes config set)
   - agent.task_completion_guidance = false        disables the "Finishing the job" block
   - agent.parallel_tool_call_guidance = false     disables the "Parallel tool calls" block
   - agent.tool_use_enforcement = false            disables the "Tool-use enforcement" block
+  - agent.execution_guidance = false              disables the execution-discipline block
   - agent.intent_ack_continuation = false         disables the automatic follow-up after an announcement
   - agent.stall_guards = false                    disables the continue-intent re-prompts
   - agent.coding_context = false                  disables the coding brief (off)
 
 Code (Hermes Python files, no backup; revert uses git restore)
   - agent/prompt_builder.py
-      edits only the conflicting execution-guidance lines (tool persistence, mandatory
-      tool use intro, act_dont_ask removal, prerequisite checks, completion criterion,
-      ambiguity wording) instead of rewriting the whole block
       rewrites the memory rule (global index, one line per project, user's language)
       rewrites SKILLS_GUIDANCE and the Skills block (skill only when the task requires it)
-      adds AGENT_NOTES_GUIDANCE (working notes, honesty, scope, check before
-      answering, duty to break nothing, decisions outside the user's circle, language)
-  - agent/system_prompt.py
-      injects AGENT_NOTES_GUIDANCE into the system prompt for every agent
+      rewrites the conflicting execution-guidance lines instead of the whole block
+      announces /tmp as the temporary directory instead of the Hermes scratch dir
   - agent/transports/chat_completions.py
-      default temperature 0.3 on every chat/completions request, forced after request
-      overrides; a profile fixed_temperature or OMIT_TEMPERATURE is respected
+      default temperature 0.3 when no temperature is set; fixed_temperature,
+      OMIT_TEMPERATURE and explicit request_overrides are respected
   - agent/transports/anthropic.py
       default temperature 0.3 on Anthropic Messages requests when the model accepts
       sampling and no thinking block already owns temperature
@@ -90,15 +86,15 @@ Code (Hermes Python files, no backup; revert uses git restore)
       sampling (the adapter still strips forbidden models)
   - agent/transports/codex.py
       default temperature 0.3 on Responses endpoints outside official OpenAI, Codex,
-      xAI and Azure routes, after request overrides
+      xAI and Azure routes
   - tools/memory_tool.py
       rewrites the memory tool description (global memory, Projects format, language)
       fixes the single-target override to match the new description
   - agent/background_review.py
       background reviews no longer create a skill or save memory by default (NO CHANGE)
   - agent/conversation_loop.py
-      a session rebuilds its stored prompt when SOUL.md, the builder code or
-      the skills folder changed, instead of keeping the old prompt forever
+      a session rebuilds its stored prompt when SOUL.md, USER.md, MEMORY.md,
+      AGENTS.md, config.yaml, skill contents or the builder code changed
   - tools/clarify_tool.py
       asks when the user's word or intent is ambiguous instead of deciding low-stakes questions
   - agent/learn_prompt.py
@@ -111,12 +107,22 @@ Code (Hermes Python files, no backup; revert uses git restore)
       does not offer to execute the plan
   - agent/context_compressor.py
       memory is an index, not an authority; no "keep calling tools" push
+  - session_rules/turns.py
+      the current compaction prefix uses the same memory and tool-use wording
+  - hermes_constants.py
+      temporary files go to /tmp; no chmod or prune is applied to /tmp
+  - approval/detection/self_repo_guard.py
+      the block message recommends a clone under /tmp instead of the scratch dir
+  - hermes_cli/config_backend.py
+      fixes the get_managed_system call so hermes config set works on v1.0.8
 
 How edits are applied
   - every edit is located by exact text, never by line number
   - snippets must be unique and edits must not overlap; otherwise nothing is applied
   - replacements are minimal: only the conflicting lines, never a whole function
-  - verification checks compilation, markers, forbidden strings, expected strings,
+  - state is detected by content; revert uses the applied-targets manifest and git HEAD
+  - each application site carries a `# hermes-patch: <part>` comment
+  - verification checks compilation, content state, forbidden strings, expected strings,
     and both chat-completions temperature paths
 
 After applying
@@ -128,11 +134,13 @@ Modes
   hermes-patch --revert   restore the original code and config
   hermes-patch --verify   verify the current state
   hermes-patch --update [args]  run hermes update then re-apply the patch
-  hermes-patch --update-patch   pull the patch repo, reinstall the script, revert then re-apply
+  hermes-patch --update-patch   pull the patch repo, revert, reinstall the script, then run the new script
   hermes-patch --uninstall      remove the installed hermes-patch command
   hermes-patch --help           show the help
 
 No backups: revert restores the original files with git restore.
+applied-targets.txt records the files for revert; the Git ref is HEAD.
+Without a config manifest, revert leaves config unchanged instead of unsetting keys.
 EOF
 
 install -m 0755 "$SRC" "$DEST"
