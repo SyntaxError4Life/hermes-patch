@@ -7,7 +7,7 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
 GIT_DIR="$REPO_DIR/.git"
-SRC="$REPO_DIR/hermes-patch"
+SRC="$REPO_DIR/hermes-patch.sh"
 DEST="/usr/local/bin/hermes-patch"
 
 usage() {
